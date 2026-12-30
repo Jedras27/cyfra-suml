@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<style>
+body{margin:0;font:15px system-ui;color:#142942}
+canvas{display:block;width:min(100%,264px);border-radius:16px;background:#142942;touch-action:none;cursor:crosshair}
+button{margin-top:10px;border:1px solid #b6c8c8;padding:8px 18px;font:inherit;border-radius:10px;color:inherit;background:white;cursor:pointer}
+button:hover{background:#e2f4ee}
+</style>
+<canvas width="264" height="264" aria-label="Pole do narysowania cyfry"></canvas>
+<button>Wyczyść</button>
+<script>
+const pad = document.querySelector("canvas");
+const ctx = pad.getContext("2d");
+const small = document.createElement("canvas");
+small.width = small.height = 8;
+const miniature = small.getContext("2d");
+miniature.imageSmoothingQuality = "high";
+ctx.lineWidth = 29;
+ctx.lineCap = ctx.lineJoin = "round";
+ctx.strokeStyle = "white";
+let drawing = false;
+function send(type, data) {
+  parent.postMessage({isStreamlitMessage:true, type:"streamlit:"+type, ...data}, "*");
+}
+function point(e) {
+  const box = pad.getBoundingClientRect();
+  return [(e.clientX-box.left)*264/box.width, (e.clientY-box.top)*264/box.height];
+}
+pad.onpointerdown = e => {
+  pad.setPointerCapture(e.pointerId);
+  drawing = true;
+  ctx.beginPath();
+  ctx.moveTo(...point(e));
+};
+pad.onpointermove = e => {
+  if (!drawing) return;
+  ctx.lineTo(...point(e));
+  ctx.stroke();
+};
+function publish() {
+  miniature.clearRect(0,0,8,8);
+  miniature.drawImage(pad,0,0,8,8);
+  const rgba = miniature.getImageData(0,0,8,8).data;
+  const pixels = Array.from({length:64}, (_,i)=>Math.round(rgba[4*i+3]*16/255));
+  send("setComponentValue",{value:pixels,dataType:"json"});
+}
+pad.onpointerup = pad.onpointercancel = () => { drawing=false; publish(); };
+document.querySelector("button").onclick = () => {ctx.clearRect(0,0,264,264); publish();};
+send("componentReady",{apiVersion:1});
+send("setFrameHeight",{height:320});
+</script>
+</html>
