@@ -1,109 +1,132 @@
-# Od lokalnego projektu do publicznego adresu
+# Wdrożenie aplikacji Cyfra w Azure Container Apps
 
-Poniższe polecenia wykonuj w PowerShell w katalogu repozytorium. Użyj własnego konta GitHub i aktywnej subskrypcji Azure z prawem tworzenia zasobów i nadawania ról (np. Owner). Zasoby mogą generować koszty. Sprawdź saldo, region i ustaw alert budżetu. Skalowanie 0–1 ogranicza liczbę instancji, ale nie gwarantuje zerowego rachunku.
+[Aplikacja](https://cyfra.mangodesert-b0d6ee2f.austriaeast.azurecontainerapps.io) · [Historia wdrożeń](https://github.com/Jedras27/cyfra-suml/actions/workflows/deploy.yml) · [Uruchomienie lokalne](README.md)
 
-## 1. Narzędzia
+Terraform tworzy infrastrukturę i wskazuje pierwszy obraz kontenera. Kolejne wersje aplikacji wdraża GitHub Actions. Polecenia PowerShell w tym dokumencie zakładają pracę w głównym katalogu repozytorium.
 
-Potrzebujesz Git, GitHub CLI, Azure CLI i Terraform. Docker i Python są opcjonalne przy publikacji z GitHub Actions. Jeżeli narzędzi brakuje, zainstaluj brakujące pozycje i otwórz PowerShell ponownie.
+## Aktualizacja działającej aplikacji
+
+Po zatwierdzeniu zmian na gałęzi `main` wystarczy wykonać `git push origin main`. Każdy push na tę gałąź, także zmiana samej dokumentacji, uruchamia [workflow Cyfra](.github/workflows/deploy.yml).
+
+| Etap | Co sprawdza lub zmienia |
+| --- | --- |
+| `check` | Uruchamia testy jednostkowe w Pythonie 3.12 oraz sprawdza format i poprawność konfiguracji Terraform. |
+| `image` | Buduje obraz Dockera, uruchamia kontener, sprawdza odpowiedź Streamlit i liczbę predykcji na zbiorze testowym. Publikuje obraz w GitHub Container Registry (GHCR) z pełnym SHA commitu jako tagiem. |
+| `deploy` | Loguje się do Azure przez OIDC, aktualizuje obraz aplikacji i sprawdza publiczny adres `/_stcore/health`. |
+
+Dla pull requestów workflow wykonuje testy i sprawdza obraz lokalnie na maszynie GitHub Actions. Publikacja i wdrożenie są dostępne po pushu na `main` lub ręcznym uruchomieniu na tej gałęzi. Bez zmiennej `AZURE_CLIENT_ID` workflow pomija etap `deploy`.
+
+Zmiany w [infra/main.tf](infra/main.tf) wymagają osobnego przeglądu planu i zastosowania go przez operatora. Workflow nie wykonuje `terraform apply`. Pole `image` jest objęte regułą `ignore_changes`, dzięki czemu Terraform nie przywraca pierwszego obrazu przy zmianach infrastruktury.
+
+## Weryfikacja wdrożenia
+
+Poniższe polecenia pokazują ostatnie przebiegi, obraz najnowszej gotowej rewizji oraz odpowiedź serwera. Wymagają zalogowania do GitHuba i właściwej subskrypcji Azure.
 
 ```powershell
-winget install --id Git.Git -e
-winget install --id GitHub.cli -e
-winget install --id Microsoft.AzureCLI -e
-winget install --id Hashicorp.Terraform -e
+gh run list --workflow deploy.yml --branch main --limit 3
+$rg = "rg-cyfra-suml"
+$app = "cyfra"
+$rev = az containerapp show -g $rg -n $app --query properties.latestReadyRevisionName -o tsv
+az containerapp revision show -g $rg -n $app --revision $rev --query "properties.template.containers[0].image" -o tsv
+$domain = az containerapp show -g $rg -n $app --query properties.configuration.ingress.fqdn -o tsv
+Invoke-RestMethod -Uri "https://$domain/_stcore/health"
+Start-Process "https://$domain"
 ```
 
-## 2. Repozytorium i pierwszy obraz
+Tag obrazu powinien odpowiadać SHA wdrożonego commitu. Jeśli lokalny katalog zawiera tę samą wersję, SHA można odczytać poleceniem `git rev-parse HEAD`.
 
-Zacznij od lokalnego repozytorium z gałęzią main. Upewnij się, że nie ma w nim prywatnych danych i uczelnia pozwala na publiczny kod. Polecenie publikuje kod i historię. Jeżeli repozytorium już istnieje, pomiń tworzenie i wykonaj git push na main do własnego origin.
+Odpowiedź `ok` potwierdza dostępność serwera Streamlit. W przeglądarce warto dodatkowo wybrać przykład, narysować cyfrę, zmienić grubość kreski i wyczyścić pole. Po narysowaniu cyfry aplikacja powinna pokazać obraz 8 × 8, trzy głosy sąsiadów i wynik klasyfikacji.
 
-```powershell
-gh auth login --web --git-protocol https
-gh auth setup-git
-git status
-gh repo create cyfra-suml --public --source=. --remote=origin --push
-gh repo view --web
-```
+## Konfiguracja Azure
 
-W zakładce Actions otwórz najnowszy przebieg Cyfra. Poczekaj na zielone check i image. Przy pierwszym uruchomieniu deploy będzie pominięty. Jeśli brakuje przebiegu, sprawdź, czy Actions są włączone i użyj Run workflow na main.
+| Zasób | Ustawienia |
+| --- | --- |
+| Grupa zasobów `rg-cyfra-suml` | `westeurope` |
+| Środowisko `cyfra-env` | `austriaeast` |
+| Aplikacja `cyfra` | Publiczny dostęp przez HTTPS, port kontenera 8501, 0,5 vCPU, 1 GiB pamięci, 0–1 replik |
+| Tożsamość zarządzana `cyfra-deploy` | `austriaeast`, rola `Contributor` ograniczona do aplikacji `cyfra` |
+| Poświadczenie federacyjne `github-main` | GitHub Actions dla gałęzi `main` repozytorium `Jedras27/cyfra-suml` |
 
-Na GitHubie otwórz profil → Packages → cyfra-suml → Package settings → Change visibility → Public. Publiczność obrazu ustawiasz oddzielnie od repozytorium. Azure będzie pobierać go anonimowo. Sprawdź, czy pakiet zawiera tag z git rev-parse HEAD. Jeśli zmieniłeś kod, najpierw go zatwierdź i wypchnij, a potem poczekaj na publikację nowego obrazu.
+Przy zerowej liczbie replik pierwsze żądanie po przerwie może trwać dłużej. Zasoby Azure mogą generować koszty.
 
-## 3. Infrastruktura Azure
+## Pierwsze wdrożenie w nowym środowisku
+
+Tę procedurę wykonuje się tylko przy tworzeniu infrastruktury. Do zarządzania istniejącym wdrożeniem potrzebny jest jego dotychczasowy stan Terraform.
+
+### 1. Przygotowanie repozytorium i obrazu
+
+Wymagane narzędzia to Git, GitHub CLI, Azure CLI i Terraform w wersji co najmniej 1.6. Workflow używa Terraform 1.12.2, a konfiguracja wymaga dostawcy AzureRM 4.35.0.
+
+Przed wdrożeniem z innego repozytorium trzeba dostosować pole `subject` zasobu `azurerm_federated_identity_credential.github` do wartości `sub` wystawianej przez GitHub dla właściwego repozytorium i gałęzi. Obecna wartość zawiera identyfikatory właściciela i repozytorium. Zmiana samej zmiennej `TF_VAR_repo` wpływa na ścieżkę obrazu i nie zmienia zaufania OIDC.
+
+Po zalogowaniu przez `gh auth login` należy wypchnąć kod do skonfigurowanego repozytorium na gałąź `main`. Po sukcesie etapu `image` trzeba sprawdzić w GitHub Packages, czy obraz ma tag odpowiadający lokalnemu `HEAD`. Konfiguracja zakłada publiczny obraz GHCR, ponieważ Azure pobiera go anonimowo.
+
+### 2. Przygotowanie subskrypcji
+
+Konto musi mieć uprawnienia do tworzenia zasobów i przypisywania ról. Przed utworzeniem zasobów należy sprawdzić dozwolone regiony i dostępny budżet.
 
 ```powershell
 az login
 az account show --query "{name:name,id:id}" -o table
-```
-
-Sprawdź subskrypcję. W razie potrzeby wybierz ją przez az account set --subscription "ID". Użyj pustej nazwy grupy zasobów w swojej subskrypcji, czyli sprawdź, czy poniższe polecenie zwraca false. Jeśli grupa już istnieje i nie jest zarządzana przez ten projekt, zatrzymaj się, aby uniknąć kolizji.
-
-```powershell
 az group exists --name rg-cyfra-suml
 ```
 
-W tej samej sesji wykonaj poniższe polecenia. Rejestracja usług może potrwać kilka minut. W przypadku błędu zatrzymaj się na danym kroku.
+Jeżeli grupa już istnieje, przed kontynuacją trzeba ustalić, kto nią zarządza i gdzie znajduje się jej stan Terraform. Dla nowej instalacji oczekiwany wynik to `false`.
 
 ```powershell
-foreach ($p in "Microsoft.App","Microsoft.OperationalInsights","Microsoft.ManagedIdentity") {
-    az provider register --namespace $p --wait
+foreach ($provider in "Microsoft.App","Microsoft.OperationalInsights","Microsoft.ManagedIdentity") {
+    az provider register --namespace $provider --wait
+    if ($LASTEXITCODE -ne 0) { throw "Nie udało się zarejestrować $provider" }
 }
+```
+
+### 3. Utworzenie infrastruktury
+
+W tej samej sesji PowerShell należy ustawić zmienne i przygotować plan. Wartość `TF_VAR_tag` musi wskazywać obraz dostępny w GHCR.
+
+```powershell
 $env:ARM_SUBSCRIPTION_ID = az account show --query id -o tsv
 $env:TF_VAR_repo = gh repo view --json nameWithOwner -q .nameWithOwner
 $env:TF_VAR_tag = git rev-parse HEAD
-terraform -chdir=infra init
-terraform -chdir=infra validate
-terraform -chdir=infra plan -out=first.tfplan
+terraform "-chdir=infra" init
+terraform "-chdir=infra" validate
+terraform "-chdir=infra" plan -out "first.tfplan"
 ```
 
-Przejrzyj plan. Przy pierwszym uruchomieniu powinno być 6 zasobów do utworzenia i 0 do usunięcia. Domyślny region to westeurope. Jeżeli polityka uczelni ogranicza regiony, zmień location w infra/main.tf na dozwolony region z obsługą Container Apps i powtórz plan. Poniższe polecenie stosuje zapisany plan bez dalszego pytania o zgodę.
+Dla pustego środowiska plan powinien utworzyć sześć zasobów. Przed zastosowaniem trzeba sprawdzić nazwy, regiony, obraz i zakres roli. Zastosowanie zapisanego planu nie wymaga dodatkowego potwierdzenia.
 
 ```powershell
-terraform -chdir=infra apply first.tfplan
-$url = terraform -chdir=infra output -raw url
-Start-Process $url
+terraform "-chdir=infra" apply "first.tfplan"
+terraform "-chdir=infra" output -raw url
 ```
 
-Zachowaj prywatną kopię infra/terraform.tfstate w bezpiecznym miejscu. Nie dodawaj stanu ani planu do Git. Przy kolejnym uruchomieniu użyj tego samego katalogu i stanu. Po błędzie apply napraw przyczynę i wygeneruj nowy plan. Nie kasuj stanu.
+Stan jest przechowywany lokalnie w `infra/terraform.tfstate`. Należy zachować jego prywatną kopię. Pliki stanu i planów są wykluczone z Git. Po częściowo udanym wdrożeniu trzeba zachować stan, usunąć przyczynę błędu i wygenerować nowy plan.
 
-## 4. Włączenie automatycznych wdrożeń
+### 4. Włączenie automatycznych wdrożeń
 
-Terraform skonfigurował tożsamość z rolą Contributor ograniczoną do tej aplikacji oraz zaufaniem do gałęzi main w konkretnym repozytorium. Logowanie działa przez OIDC, bez długoterminowego hasła. W tym workflow identyfikatory są zmiennymi repozytorium (Variables).
+Po utworzeniu infrastruktury należy ustawić trzy zmienne repozytorium GitHub. Logowanie przez OIDC nie wymaga zapisywania hasła do Azure.
 
 ```powershell
-gh variable set AZURE_TENANT_ID --body (terraform -chdir=infra output -raw AZURE_TENANT_ID)
+gh variable set AZURE_TENANT_ID --body (terraform "-chdir=infra" output -raw AZURE_TENANT_ID)
 gh variable set AZURE_SUBSCRIPTION_ID --body $env:ARM_SUBSCRIPTION_ID
-gh variable set AZURE_CLIENT_ID --body (terraform -chdir=infra output -raw AZURE_CLIENT_ID)
+gh variable set AZURE_CLIENT_ID --body (terraform "-chdir=infra" output -raw AZURE_CLIENT_ID)
+gh workflow run deploy.yml --ref main
 ```
 
-Dodaj w README adres aplikacji i wykonaj własną zmianę, np. doprecyzuj instrukcję rysowania w app.py. Przed zatwierdzeniem skonfiguruj git config user.name i git config user.email swoimi danymi, jeśli jeszcze tego nie zrobiłeś.
+Po zakończeniu przebiegu należy sprawdzić wynik wszystkich trzech etapów i wykonać weryfikację opisaną powyżej.
 
-```powershell
-git add README.md app.py
-git commit -m "Dodaj adres aplikacji i doprecyzuj instrukcję"
-git push origin main
-gh run list --limit 3
-```
+## Diagnostyka
 
-Otwórz Actions. Teraz wszystkie trzy zadania powinny być zielone. Sprawdź, czy zmiana pojawiła się w aplikacji oraz czy wdrożony tag odpowiada commitowi.
+| Objaw | Co sprawdzić |
+| --- | --- |
+| GHCR zwraca `denied` przy publikacji | W ustawieniach pakietu w sekcji **Manage Actions access** sprawdzić prawo zapisu dla repozytorium oraz uprawnienie `packages: write` zadania `image`. |
+| Azure nie pobiera obrazu | Sprawdzić widoczność pakietu, nazwę obrazu i pełny tag SHA. |
+| Azure zwraca `RequestDisallowedByAzure` | Porównać region odrzuconego zasobu z listą dozwolonych regionów subskrypcji. |
+| Logowanie kończy się błędem `AADSTS700213` | Porównać wartość `subject` z logu logowania z konfiguracją `github-main`, w tym identyfikatory, wielkość liter i gałąź. |
+| Serwer odpowiada, ale aplikacja nie działa poprawnie | Sprawdzić obraz gotowej rewizji oraz logi kontenera w Azure Container Apps. |
 
-```powershell
-git rev-parse HEAD
-az containerapp show -g rg-cyfra-suml -n cyfra --query "properties.template.containers[0].image" -o tsv
-gh repo view --json url -q .url
-terraform -chdir=infra output -raw url
-```
+## Wycofanie zmian i usunięcie środowiska
 
-Ostatnie dwa wyniki to linki do maila. Otwórz oba w oknie prywatnym. Sprawdź próbki 1 i 52 oraz rysowanie i czyszczenie. Pierwsze otwarcie po przerwie może potrwać dłużej.
+Aby wycofać błędną zmianę aplikacji, można użyć `git revert` z identyfikatorem commitu i wypchnąć nowy commit na `main`. Workflow zbuduje i wdroży nowy obraz.
 
-## 5. Diagnostyka i zakończenie
-
-- Brak obrazu lub 401 przy pobieraniu w Azure oznacza, że warto sprawdzić widoczność pakietu i zgodność tagu.
-- Przy 403 sprawdź uprawnienia do nadawania ról, właściwą subskrypcję i polityki uczelni. Po utworzeniu roli poczekaj kilka minut i ponów nieudane zadanie.
-- Jeśli deploy jest pomijany, sprawdź zmienną AZURE_CLIENT_ID i gałąź main. Przy błędzie OIDC sprawdź dokładną pisownię właściciela i nazwy repo.
-- Przy awarii aplikacji sprawdź w Azure Container Apps widok Revisions i Log stream. Zielony health check nie gwarantuje poprawności interfejsu.
-- Aby cofnąć wadliwą zmianę kodu, użyj git revert z identyfikatorem commitu i git push. Zmiany infrastruktury wymagają osobnego terraform plan i apply.
-
-Po zaliczeniu, kiedy link nie będzie już potrzebny, usuń zmienną przez gh variable delete AZURE_CLIENT_ID. Zaloguj się do właściwej subskrypcji, ustaw ponownie trzy zmienne środowiskowe z kroku 3 i z zachowanym stanem wykonaj terraform -chdir=infra destroy. Sprawdź listę zasobów przed potwierdzeniem. Usunięcie grupy usuwa też inne zasoby, które ktoś mógł do niej dodać.
-
-[GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Logowanie Azure z OIDC](https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect)
+Przed trwałym usunięciem środowiska należy wyłączyć automatyczne wdrożenia przez usunięcie zmiennej `AZURE_CLIENT_ID`, sprawdzić subskrypcję i przywrócić właściwy stan Terraform. Polecenie `terraform "-chdir=infra" plan -destroy` pozwala przejrzeć zakres operacji. Po weryfikacji można wykonać `terraform "-chdir=infra" destroy`. Usunięcie grupy zasobów obejmuje również zasoby dodane do niej poza Terraform.
