@@ -30,7 +30,7 @@ resource "azurerm_resource_group" "rg" {
 
 resource "azurerm_container_app_environment" "env" {
   name                = "cyfra-env"
-  location            = azurerm_resource_group.rg.location
+  location            = "austriaeast"
   resource_group_name = azurerm_resource_group.rg.name
 }
 
@@ -67,7 +67,7 @@ resource "azurerm_container_app" "app" {
 
 resource "azurerm_user_assigned_identity" "cd" {
   name                = "cyfra-deploy"
-  location            = azurerm_resource_group.rg.location
+  location            = "austriaeast"
   resource_group_name = azurerm_resource_group.rg.name
 }
 
