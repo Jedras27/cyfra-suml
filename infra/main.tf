@@ -77,7 +77,7 @@ resource "azurerm_federated_identity_credential" "github" {
   parent_id           = azurerm_user_assigned_identity.cd.id
   issuer              = "https://token.actions.githubusercontent.com"
   audience            = ["api://AzureADTokenExchange"]
-  subject             = "repo:${var.repo}:ref:refs/heads/main"
+  subject             = "repo:Jedras27@202954603/cyfra-suml@1518809971:ref:refs/heads/main"
 }
 
 resource "azurerm_role_assignment" "deploy" {
