@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 import numpy as np
+from PIL import Image
 from sklearn.datasets import load_digits
 from sklearn.model_selection import train_test_split
 from sklearn.neighbors import KNeighborsClassifier
@@ -34,3 +35,25 @@ def recognize(run, pixels):
     sample = row.reshape(1, 64)
     indices = run.model.kneighbors(sample, return_distance=False)[0]
     return int(run.model.predict(sample)[0]), indices
+
+
+def prepare_drawing(alpha):
+    """Center the ink and measure average coverage in each of 64 cells."""
+    values = np.asarray(alpha)
+    if (values.shape != (264 * 264,) or values.dtype.kind not in "ui"
+            or values.min() < 0 or values.max() > 255):
+        raise ValueError("Invalid canvas data")
+
+    image = Image.fromarray(values.astype("uint8").reshape(264, 264))
+    bounds = image.getbbox()
+    if bounds is None:
+        return np.zeros(64)
+
+    ink = image.crop(bounds)
+    # Keep narrow digits narrow and leave side margins on wide ones.
+    width = min(5, max(1, round(8 * ink.width / ink.height)))
+    centered = Image.new("L", (80, 80))
+    centered.paste(ink.resize((width * 10, 80)), ((80 - width * 10) // 2, 0))
+    small = centered.resize((8, 8), Image.Resampling.BOX)
+    coverage = np.asarray(small).flatten() / 255
+    return np.clip(np.rint(coverage * 16 * 1.25), 0, 16)

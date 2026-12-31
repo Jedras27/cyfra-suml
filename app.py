@@ -5,7 +5,7 @@ import streamlit as st
 from PIL import Image
 from streamlit.components.v1 import declare_component
 
-from model import recognize, train
+from model import prepare_drawing, recognize, train
 
 st.set_page_config(page_title="Cyfra | Laboratorium k-NN", page_icon="✏️")
 draw = declare_component("draw", path=str(Path(__file__).parent / "canvas"))
@@ -34,8 +34,13 @@ left, right = st.columns([1, 1.25], gap="large")
 truth = None
 with left:
     if mode == "Rysunek":
-        st.caption("Pisz na środku, prawie na całą wysokość pola.")
-        pixels = draw(key="pad", default=None)
+        st.caption("Narysuj jedną cyfrę. Zostaw trochę miejsca przy brzegach.")
+        raw = draw(key="pad_v2", default=None)
+        try:
+            pixels = prepare_drawing(raw) if raw is not None else None
+        except (ValueError, TypeError, OverflowError):
+            st.error("Odśwież stronę przez Ctrl+F5 i narysuj cyfrę ponownie.")
+            st.stop()
     else:
         if mode == "Przykład":
             index = st.number_input("Numer próbki testowej", 1, len(correct), 1) - 1
@@ -70,7 +75,7 @@ with right:
         for col, idx in zip(st.columns(3), neighbors):
             col.image(tile(run.x_train[idx]), caption=f"Głos • {run.y_train[idx]}", width="stretch")
         if truth is None:
-            st.image(tile(np.asarray(pixels)), caption="Twój rysunek po zmniejszeniu", width=104)
+            st.image(tile(np.asarray(pixels)), caption="Obraz dla modelu (8 × 8)", width=104)
 
 st.divider()
 st.subheader("Wynik na zbiorze testowym")

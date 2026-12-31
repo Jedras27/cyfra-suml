@@ -39,7 +39,7 @@ W lokalnym teście poprawnych było 355 z 360 odpowiedzi (98,61%). Test regresji
 
 - model.py ładuje dane, dzieli próbki, buduje indeks k-NN i zwraca odpowiedź wraz z sąsiadami.
 - app.py tworzy interfejs Streamlit. Cache przechowuje wytrenowany model w pamięci procesu.
-- canvas/index.html obsługuje mysz i dotyk. Zmniejsza rysunek do 8 × 8 i przekazuje 64 wartości do Pythona.
+- canvas/index.html obsługuje mysz i dotyk. Przekazuje do Pythona krycie kreski w polu 264 × 264. Funkcja prepare_drawing odcina puste marginesy, dopasowuje wysokość i ogranicza szerokość do pięciu kolumn. Po wycentrowaniu uśrednia krycie w 64 polach, wzmacnia kontrast o 25% i ogranicza jasność do 0–16. Parametry dobrano na małym zestawie rysunków z ekranu. Do niezależnej oceny potrzeba nowych rysunków.
 - test_app.py sprawdza podział danych, jakość, głosowanie, nieprawidłowe wejścia i interfejs.
 - Dockerfile definiuje środowisko aplikacji.
 - infra/main.tf definiuje grupę zasobów, środowisko Azure Container Apps, aplikację i tożsamość dla wdrożeń.

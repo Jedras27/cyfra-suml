@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from streamlit.testing.v1 import AppTest
 
-from model import recognize, train
+from model import prepare_drawing, recognize, train
 
 
 class ModelTests(unittest.TestCase):
@@ -53,3 +53,30 @@ class InterfaceTests(unittest.TestCase):
         app.radio[0].set_value("Rysunek").run()
         self.assertFalse(app.exception)
         self.assertTrue(app.info)
+
+
+class DrawingTests(unittest.TestCase):
+    def test_blank_and_invalid(self):
+        self.assertFalse(prepare_drawing([0] * (264 * 264)).any())
+        for data in ([1] * 64, [256] * (264 * 264), [-1] * (264 * 264)):
+            with self.assertRaises(ValueError):
+                prepare_drawing(data)
+
+    def test_position_and_scale(self):
+        def stroke(x, y, scale):
+            pad = np.zeros((264, 264), dtype=np.uint8)
+            pad[y:y+80*scale, x:x+20*scale] = 255
+            return prepare_drawing(pad.flatten().tolist())
+
+        first = stroke(5, 15, 1)
+        np.testing.assert_array_equal(first, stroke(155, 80, 2))
+        self.assertEqual(first.shape, (64,))
+        self.assertEqual(first.max(), 16)
+        self.assertEqual(first.min(), 0)
+
+    def test_partial_coverage(self):
+        pad = np.zeros((264, 264), dtype=np.uint8)
+        for offset in range(6):
+            np.fill_diagonal(pad[:, offset:], 255)
+        row = prepare_drawing(pad.flatten())
+        self.assertTrue(np.any((row > 0) & (row < 16)))

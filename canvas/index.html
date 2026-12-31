@@ -6,17 +6,20 @@ body{margin:0;font:15px system-ui;color:#142942}
 canvas{display:block;width:min(100%,264px);border-radius:16px;background:#142942;touch-action:none;cursor:crosshair}
 button{margin-top:10px;border:1px solid #b6c8c8;padding:8px 18px;font:inherit;border-radius:10px;color:inherit;background:white;cursor:pointer}
 button:hover{background:#e2f4ee}
+label{display:flex;align-items:center;justify-content:space-between;width:min(100%,264px);margin-top:10px}
+input{display:block;width:min(98%,260px);accent-color:#007a69;margin:5px 0}
 </style>
 <canvas width="264" height="264" aria-label="Pole do narysowania cyfry"></canvas>
+<label for="width">Grubość kreski <output for="width">20 px</output></label>
+<input id="width" type="range" min="12" max="36" value="20">
 <button>Wyczyść</button>
 <script>
 const pad = document.querySelector("canvas");
 const ctx = pad.getContext("2d");
-const small = document.createElement("canvas");
-small.width = small.height = 8;
-const miniature = small.getContext("2d");
-miniature.imageSmoothingQuality = "high";
-ctx.lineWidth = 29;
+const brush = document.querySelector("#width");
+const label = document.querySelector("output");
+const strokes = [];
+ctx.lineWidth = Number(brush.value);
 ctx.lineCap = ctx.lineJoin = "round";
 ctx.strokeStyle = "white";
 let drawing = false;
@@ -31,23 +34,46 @@ pad.onpointerdown = e => {
   pad.setPointerCapture(e.pointerId);
   drawing = true;
   ctx.beginPath();
-  ctx.moveTo(...point(e));
+  strokes.push([point(e)]);
+  ctx.moveTo(...strokes.at(-1)[0]);
 };
 pad.onpointermove = e => {
   if (!drawing) return;
-  ctx.lineTo(...point(e));
+  const xy = point(e);
+  strokes.at(-1).push(xy);
+  ctx.lineTo(...xy);
   ctx.stroke();
 };
 function publish() {
-  miniature.clearRect(0,0,8,8);
-  miniature.drawImage(pad,0,0,8,8);
-  const rgba = miniature.getImageData(0,0,8,8).data;
-  const pixels = Array.from({length:64}, (_,i)=>Math.round(rgba[4*i+3]*16/255));
+  // The background is CSS. Only ink has nonzero opacity.
+  const rgba = ctx.getImageData(0, 0, pad.width, pad.height).data;
+  const pixels = Array.from({length: pad.width * pad.height}, (_, i) => rgba[4*i+3]);
   send("setComponentValue",{value:pixels,dataType:"json"});
 }
 pad.onpointerup = pad.onpointercancel = () => { drawing=false; publish(); };
-document.querySelector("button").onclick = () => {ctx.clearRect(0,0,264,264); publish();};
+// Replay the same paths so the user can compare different widths.
+function redraw() {
+  ctx.clearRect(0, 0, pad.width, pad.height);
+  ctx.lineWidth = Number(brush.value);
+  for (const stroke of strokes) {
+    ctx.beginPath();
+    ctx.moveTo(...stroke[0]);
+    for (const xy of stroke.slice(1)) ctx.lineTo(...xy);
+    ctx.stroke();
+  }
+}
+brush.oninput = () => {
+  label.value = brush.value + " px";
+  redraw();
+};
+brush.onchange = () => { if (strokes.length) publish(); };
+document.querySelector("button").onclick = () => {
+  strokes.length = 0;
+  drawing = false;
+  redraw();
+  publish();
+};
 send("componentReady",{apiVersion:1});
-send("setFrameHeight",{height:320});
+send("setFrameHeight",{height:386});
 </script>
 </html>
